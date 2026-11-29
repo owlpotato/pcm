@@ -1,6 +1,6 @@
 import numpy as np
 
-from .pcm_characterisics import DEFAULT_MATERIAL, PCM
+from .pcm_characteristics import PCM, DEFAULT_MATERIAL
 
 
 def state_of_charge(enthalpy, material: PCM = DEFAULT_MATERIAL):
@@ -8,9 +8,12 @@ def state_of_charge(enthalpy, material: PCM = DEFAULT_MATERIAL):
     return np.clip((enthalpy - material.h_s) / material.L, 0.0, 1.0)
 
 
-def mean_state_of_charge(enthalpy, material: PCM = DEFAULT_MATERIAL):
-    """Return the spatially averaged liquid fraction represented by enthalpy."""
-    return float(np.mean(state_of_charge(enthalpy, material)))
+def mean_state_of_charge(enthalpy, material: PCM = DEFAULT_MATERIAL, mask=None):
+    """Return the averaged liquid fraction; with `mask`, only over the cells where mask is True."""
+    fraction = state_of_charge(enthalpy, material)
+    if mask is not None:
+        fraction = fraction[mask]
+    return float(np.mean(fraction))
 
 
 def state_of_charge_rate(soc_now, soc_then, elapsed_seconds):
