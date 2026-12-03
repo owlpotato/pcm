@@ -3,14 +3,14 @@ Project regarding PCM
 
 ## PCM simulations
 
-The 1D and 2D solvers share material properties from `pcm_model.pcm_characterisics`.
+The 1D and 2D solvers share material properties from `pcm_model.pcm_characteristics`.
 Select a registered material with `get_material()` and pass it to the operation you
 want to run:
 
 ```python
 from pcm_model.charge import charge_1d
 from pcm_model.discharge import discharge_2d
-from pcm_model.pcm_characterisics import get_material
+from pcm_model.pcm_characteristics import get_material
 
 material = get_material("Paraffin")
 t, soc, completion_time = charge_1d(70.0, material=material)
