@@ -76,6 +76,8 @@ def plot(base, with_pcm):
     axes[1].plot(with_pcm["soc"].to_numpy() * 100, lw=0.4)
     axes[1].set_xlabel("hour of the year")
     axes[1].set_ylabel("PCM SoC [%]")
+    axes[1].set_xlim(0, len(with_pcm))
+    axes[1].set_ylim(0, 100)
     fig.savefig(OUTPUT_DIR / "year_pcm.png", dpi=130)
 
 

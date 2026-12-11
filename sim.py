@@ -90,6 +90,8 @@ def main():
     ax.plot(discharge["t"] / 3600, discharge["soc"] * 100, label="discharge")
     ax.set_xlabel("t [h]")
     ax.set_ylabel("SoC [%]")
+    ax.set_xlim(0, max(charge["t"][-1], discharge["t"][-1]) / 3600)
+    ax.set_ylim(0, 100)
     ax.legend()
     fig.tight_layout()
     fig.savefig(OUTPUT_DIR / "soc_vs_time.png", dpi=130)
