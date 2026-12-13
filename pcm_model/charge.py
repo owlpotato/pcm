@@ -1,11 +1,11 @@
 from .geometry import Domain
-from .pcm_characteristics import PCM, DEFAULT_MATERIAL
-from .solver import run_2d
+from .pcm_characteristics import HTF, PCM, DEFAULT_MATERIAL
+from .solver import run_tank
 
 
-def charge_2d(
+def charge(
     domain: Domain,
-    T_htf,
+    htf,
     *,
     f_init=None,
     t_max=48 * 3600.0,
@@ -16,7 +16,10 @@ def charge_2d(
     material: PCM = DEFAULT_MATERIAL,
     target_soc=1.0,
 ):
-    if T_htf <= material.T_m:
+    """htf: an HTF object, or just an inlet temperature (ideal tubes at that temperature)."""
+    if not isinstance(htf, HTF):
+        htf = HTF(T_in=float(htf))
+    if htf.T_in <= material.T_m:
         raise ValueError("Charging requires an HTF temperature above the PCM melting temperature")
     if not 0.0 <= target_soc <= 1.0:
         raise ValueError("target_soc must be between 0 and 1")
@@ -28,6 +31,6 @@ def charge_2d(
         f_init = 0.0
     if not 0.0 <= f_init <= target_soc:
         raise ValueError("Charging requires 0 <= f_init <= target_soc <= 1")
-    return run_2d(domain, T_htf, charging=True, f_init=f_init, target_soc=target_soc, t_max=t_max,
-                  min_rate_pct_per_h=min_rate_pct_per_h, window=window, snap_dt=snap_dt,
-                  record_every=record_every, material=material)
+    return run_tank(domain, htf, charging=True, f_init=f_init, target_soc=target_soc, t_max=t_max,
+                    min_rate_pct_per_h=min_rate_pct_per_h, window=window, snap_dt=snap_dt,
+                    record_every=record_every, material=material)
