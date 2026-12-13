@@ -7,9 +7,11 @@ x to the right, y up.
 Tank walls are adiabatic (Neumann). No boundary-condition code is needed for them: the
 solver simply never creates a flux between a PCM cell and a cell outside the tank.
 
-HTF elements (tubes) are treated as fixed-temperature cells for now. Each element has an
-index, stored in `Domain.element_id`, so a later convective (Robin) condition or separate
-HTF circuits can be attached per tube.
+HTF elements (tubes) occupy cells of their own. Their fluid temperature and film resistance come
+from the HTF object (pcm_characteristics.py), applied by the solver. Each element has an index,
+stored in `Domain.element_id`, so per-tube values can be attached later.
+
+Straight tubes of a given length along z are simulated as nz slices (quasi-3D): see build_domain.
 """
 from __future__ import annotations
 
@@ -88,6 +90,10 @@ class Tube:
     @property
     def area(self):
         return math.pi * self.radius**2
+
+    @property
+    def perimeter(self):
+        return 2 * math.pi * self.radius
 
     def contains(self, X, Y):
         return (X - self.x) ** 2 + (Y - self.y) ** 2 <= self.radius**2
@@ -205,6 +211,12 @@ class Domain:
     inside: np.ndarray           # bool: cell centre inside the tank
     element_id: np.ndarray       # int: index of the HTF element occupying the cell, -1 if none
     pcm: np.ndarray              # bool: cell holds PCM
+    length: float = None         # tube / tank length along z [m]; None = 2D, per metre of depth
+    nz: int = 1                  # number of slices along z (quasi-3D)
+
+    @property
+    def dz(self):
+        return self.length / self.nz if self.length else 1.0
 
     @property
     def element(self):
@@ -244,14 +256,25 @@ class Domain:
         return (self.pcm_area - self.exact_pcm_area) / self.exact_pcm_area
 
     def describe(self):
+        axial = f", {self.nz} slice(s) of {self.dz * 1e3:.0f} mm" if self.length else ", per metre depth"
         return (f"{self.nx} x {self.ny} grid, dx = {self.dx * 1e3:.2f} mm, dy = {self.dy * 1e3:.2f} mm, "
-                f"{self.n_pcm} PCM cells, {self.n_elements} HTF element(s), "
+                f"{self.n_pcm} PCM cells, {self.n_elements} HTF element(s){axial}, "
                 f"PCM area error {100 * self.area_error:+.2f} %")
 
 
-def build_domain(tank, elements=(), cell_size=1e-3):
-    """Rasterise tank + HTF elements onto a uniform grid with cells of about `cell_size` metres."""
+def build_domain(tank, elements=(), cell_size=1e-3, length=None, nz=1):
+    """
+    Rasterise tank + HTF elements onto a uniform grid with cells of about `cell_size` metres.
+
+    length, nz : straight tubes of this length along z, simulated as nz slices (quasi-3D: the slices
+                 are coupled only through the fluid in the tubes). length=None gives plain 2D.
+                 Not to be confused with sandwich()'s `length`, which lies in the cross-section.
+    """
     elements = tuple(elements)
+    if length is None and nz != 1:
+        raise ValueError("nz > 1 needs a tube length")
+    if length is not None and (length <= 0 or nz < 1):
+        raise ValueError("length must be positive and nz >= 1")
     width, height = tank.bbox
     nx, ny = max(1, round(width / cell_size)), max(1, round(height / cell_size))
     dx, dy = width / nx, height / ny
@@ -289,4 +312,4 @@ def build_domain(tank, elements=(), cell_size=1e-3):
             warnings.warn(f"{n_isolated} of the {n_parts} disconnected PCM parts touch no HTF element "
                           f"and will never change", stacklevel=2)
 
-    return Domain(tank, elements, nx, ny, dx, dy, x, y, inside, element_id, pcm)
+    return Domain(tank, elements, nx, ny, dx, dy, x, y, inside, element_id, pcm, length, nz)
