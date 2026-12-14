@@ -7,9 +7,11 @@ x to the right, y up.
 Tank walls are adiabatic (Neumann). No boundary-condition code is needed for them: the
 solver simply never creates a flux between a PCM cell and a cell outside the tank.
 
-HTF elements (tubes) are treated as fixed-temperature cells for now. Each element has an
-index, stored in `Domain.element_id`, so a later convective (Robin) condition or separate
-HTF circuits can be attached per tube.
+HTF elements (tubes) occupy cells of their own. Their fluid temperature and film resistance come
+from the HTF object (pcm_characteristics.py), applied by the solver. Each element has an index,
+stored in `Domain.element_id`, so per-tube values can be attached later.
+
+Straight tubes of a given length along z are simulated as nz slices (quasi-3D): see build_domain.
 """
 from __future__ import annotations
 
@@ -89,6 +91,10 @@ class Tube:
     def area(self):
         return math.pi * self.radius**2
 
+    @property
+    def perimeter(self):
+        return 2 * math.pi * self.radius
+
     def contains(self, X, Y):
         return (X - self.x) ** 2 + (Y - self.y) ** 2 <= self.radius**2
 
@@ -142,6 +148,54 @@ def ring(n, ring_radius, radius, center, phase=0.0):
                       center[1] + ring_radius * math.sin(a), radius) for a in angles)
 
 
+def sandwich(n_layers, pcm_thickness, plate_thickness, length, *, orientation="horizontal",
+             outer_plates=True):
+    """Sandwich (flat-plate) store: PCM layers alternating with HTF plates.
+
+    Returns (tank, plates), ready for build_domain(tank, plates, cell_size).
+
+    n_layers        number of PCM layers
+    pcm_thickness   thickness of each PCM layer [m]
+    plate_thickness thickness of each HTF plate [m]
+    length          extent of the layers along the plates [m]
+    orientation     "horizontal": plates lie flat and are stacked in y
+                    "vertical":   plates stand upright and are stacked in x
+    outer_plates    True:  plate | PCM | plate | ... | PCM | plate   (n_layers + 1 plates)
+                    False: PCM | plate | PCM | ... | plate | PCM     (n_layers - 1 plates,
+                           outer faces adiabatic, so each layer is heated from one side only)
+
+    Choose thicknesses that are whole multiples of cell_size so the layers fall on cell edges.
+    """
+    if n_layers < 1:
+        raise ValueError("Sandwich needs at least one PCM layer")
+    if pcm_thickness <= 0 or plate_thickness <= 0 or length <= 0:
+        raise ValueError("Sandwich needs positive thicknesses and length")
+    if orientation not in ("horizontal", "vertical"):
+        raise ValueError('orientation must be "horizontal" or "vertical"')
+    if not outer_plates and n_layers < 2:
+        raise ValueError("Without outer plates a sandwich needs at least two PCM layers")
+
+    # 1D stack of (start, end) positions of the plates across the layers
+    spans, s = [], 0.0
+    if outer_plates:
+        spans.append((s, s + plate_thickness))
+        s += plate_thickness
+    for i in range(n_layers):
+        s += pcm_thickness
+        if outer_plates or i < n_layers - 1:
+            spans.append((s, s + plate_thickness))
+            s += plate_thickness
+    depth = s
+
+    if orientation == "horizontal":
+        tank = Rectangle(length, depth)
+        plates = tuple(Plate(0.0, a, length, b) for a, b in spans)
+    else:
+        tank = Rectangle(depth, length)
+        plates = tuple(Plate(a, 0.0, b, length) for a, b in spans)
+    return tank, plates
+
+
 # ---------------------------------------------------------------- discretised domain
 @dataclass(frozen=True, eq=False)
 class Domain:
@@ -157,6 +211,12 @@ class Domain:
     inside: np.ndarray           # bool: cell centre inside the tank
     element_id: np.ndarray       # int: index of the HTF element occupying the cell, -1 if none
     pcm: np.ndarray              # bool: cell holds PCM
+    length: float = None         # tube / tank length along z [m]; None = 2D, per metre of depth
+    nz: int = 1                  # number of slices along z (quasi-3D)
+
+    @property
+    def dz(self):
+        return self.length / self.nz if self.length else 1.0
 
     @property
     def element(self):
@@ -196,14 +256,25 @@ class Domain:
         return (self.pcm_area - self.exact_pcm_area) / self.exact_pcm_area
 
     def describe(self):
+        axial = f", {self.nz} slice(s) of {self.dz * 1e3:.0f} mm" if self.length else ", per metre depth"
         return (f"{self.nx} x {self.ny} grid, dx = {self.dx * 1e3:.2f} mm, dy = {self.dy * 1e3:.2f} mm, "
-                f"{self.n_pcm} PCM cells, {self.n_elements} HTF element(s), "
+                f"{self.n_pcm} PCM cells, {self.n_elements} HTF element(s){axial}, "
                 f"PCM area error {100 * self.area_error:+.2f} %")
 
 
-def build_domain(tank, elements=(), cell_size=1e-3):
-    """Rasterise tank + HTF elements onto a uniform grid with cells of about `cell_size` metres."""
+def build_domain(tank, elements=(), cell_size=1e-3, length=None, nz=1):
+    """
+    Rasterise tank + HTF elements onto a uniform grid with cells of about `cell_size` metres.
+
+    length, nz : straight tubes of this length along z, simulated as nz slices (quasi-3D: the slices
+                 are coupled only through the fluid in the tubes). length=None gives plain 2D.
+                 Not to be confused with sandwich()'s `length`, which lies in the cross-section.
+    """
     elements = tuple(elements)
+    if length is None and nz != 1:
+        raise ValueError("nz > 1 needs a tube length")
+    if length is not None and (length <= 0 or nz < 1):
+        raise ValueError("length must be positive and nz >= 1")
     width, height = tank.bbox
     nx, ny = max(1, round(width / cell_size)), max(1, round(height / cell_size))
     dx, dy = width / nx, height / ny
@@ -233,9 +304,12 @@ def build_domain(tank, elements=(), cell_size=1e-3):
         if isinstance(el, Tube) and n_cells < 12:
             warnings.warn(f"Tube {k} is only {n_cells} cells: its circular shape is poorly resolved, "
                           f"use a smaller cell_size or a larger radius", stacklevel=2)
-    _, n_parts = ndimage.label(pcm)
+    labels, n_parts = ndimage.label(pcm)
     if n_parts > 1:
-        warnings.warn(f"The PCM region is split into {n_parts} disconnected parts; "
-                      f"parts that touch no tube will never change", stacklevel=2)
+        touching = np.unique(labels[ndimage.binary_dilation(element_id >= 0) & pcm])
+        n_isolated = n_parts - len(touching)
+        if n_isolated:
+            warnings.warn(f"{n_isolated} of the {n_parts} disconnected PCM parts touch no HTF element "
+                          f"and will never change", stacklevel=2)
 
-    return Domain(tank, elements, nx, ny, dx, dy, x, y, inside, element_id, pcm)
+    return Domain(tank, elements, nx, ny, dx, dy, x, y, inside, element_id, pcm, length, nz)

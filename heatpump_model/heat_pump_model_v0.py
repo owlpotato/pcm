@@ -11,6 +11,8 @@ Equations:
 Units: kW, kg/s, degC.
 """
 from dataclasses import dataclass
+import pandas as pd
+import matplotlib.pyplot as plt
 
 C_WATER = 4.186   # kJ/(kg K)
 C_AIR = 1.006     # kJ/(kg K)
@@ -24,7 +26,7 @@ class HeatPump:
     pinch_evap: float = 5.0    # refrigerant is this much colder than Ta2 [K]
     pinch_cond: float = 5.0    # refrigerant is this much hotter than Tw2 [K]
 
-    def run(self, Ta1, Ta2, Tw1, Tw2, m_air=0.732, m_water=0.219, power_from_PV=0.0): #data from datasheet: vwl 75/6 a 230v s2
+    def run(self, Ta1, Ta2, Tw1, Tw2=60, m_air=0.732, m_water=0.219, power_from_PV=0.0): #data from datasheet: vwl 75/6 a 230v s2
         """
         Ta1, Ta2 : air temperature in / out of the evaporator   [degC]
         Tw1, Tw2 : water temperature in / out of the condenser  [degC]
@@ -61,12 +63,59 @@ class HeatPump:
             "Q_evap": Q_evap,                 # heat taken from air       [kW]
         }
 
+    def run_timeseries(self, csv_file, dT_air=3.0, Tw1=30.0, Tw2=60):
+        """
+        Run the heat pump for every row (time step) of the weather csv.
+
+        csv_file : csv with the columns 'timestamp_local' and 'temp_air' [degC]
+        dT_air   : air cooling across the evaporator, Ta2 = Ta1 - dT_air [K]
+        Tw1, Tw2 : water in / out temperature (constant here)            [degC]
+        """
+        data = pd.read_csv(csv_file)
+
+        results = []
+        for Ta1 in data["temp_air"]:               # one heat pump run per hour
+            Ta2 = Ta1 - dT_air
+            results.append(self.run(Ta1, Ta2, Tw1, Tw2))
+
+        # put time + outside temperature and the heat pump results in one table
+        return pd.concat([data[["timestamp_local", "temp_air"]],
+                          pd.DataFrame(results)], axis=1)
+
+    def plot_timeseries(self, df, filename="heat_pump_year.png"):
+        """
+        Plot Q_cond and P_el over the year.
+
+        df : table returned by run_timeseries
+        """
+        time = pd.to_datetime(df["timestamp_local"], utc=True)
+
+        fig, ax = plt.subplots(figsize=(11, 4.5))
+        ax.plot(time, df["Q_cond"], label="Q_cond (heat delivered)", linewidth=0.8)
+        ax.plot(time, df["P_el"], label="P_el (electric power)", linewidth=0.8)
+        ax.set_xlabel("Time")
+        ax.set_ylabel("Power [kW]")
+        ax.set_title("Heat pump over the year")
+        ax.grid(alpha=0.3)
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(filename, dpi=130)
+        plt.show()
+
 
 if __name__ == "__main__":
-    hp = HeatPump()
+    CSV_FILE = "karlsruhe_merged_hourly.csv"
 
-    # test case
-    r = hp.run(Ta1=5, Ta2=2, Tw1=30, Tw2=35, power_from_PV=1.4)
-    print(f"Qcond = {r['Q_cond']:.2f} kW (limited by {r['limiting_factor']}), Qevap = {r['Q_evap']:.2f} kW, "
-          f"COP = {r['COP']:.2f}, Pel = {r['P_el']:.2f} kW") 
-          
+    hp = HeatPump()
+    df = hp.run_timeseries(CSV_FILE, dT_air=3.0, Tw1=30.0, Tw2=60)
+
+    df.to_csv("heat_pump_results.csv", index=False)
+    hp.plot_timeseries(df)
+    print(df.head())
+
+    # hourly time steps: kW * 1 h = kWh
+    print(f"\nHeat delivered:  {df['Q_cond'].sum():.0f} kWh")
+    print(f"Electricity:     {df['P_el'].sum():.0f} kWh")
+    print(f"Average COP:     {df['Q_cond'].sum() / df['P_el'].sum():.2f}")
+    print("\nHours limited by:")
+    print(df["limiting_factor"].value_counts())

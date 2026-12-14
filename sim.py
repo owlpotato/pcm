@@ -4,12 +4,12 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 
 from pcm_model.analytic import neumann_time
-from pcm_model.charge import charge_2d
-from pcm_model.discharge import discharge_2d
+from pcm_model.charge import charge
+from pcm_model.discharge import discharge
 from pcm_model.geometry import (Circle, Plate, Rectangle, build_domain, inline_array, ring,
                           single_tube, staggered_array)
-from pcm_model.pcm_characteristics import get_material
-from pcm_model.plotting import plot_domain, plot_snapshots  # , animate   (GIF export)
+from pcm_model.pcm_characteristics import HTF, get_material
+from pcm_model.plotting import plot_domain, plot_htf, plot_snapshots  # , animate   (GIF export)
 
 OUTPUT_DIR = Path(__file__).parent / "output"
 OUTPUT_DIR.mkdir(exist_ok=True)
@@ -19,8 +19,10 @@ CELL_SIZE = 1e-3      # m; tubes need a radius of at least ~3 cells to be resolv
 
 def describe(name, res):
     hours = res["t_done"] / 3600 if res["t_done"] is not None else res["t"][-1] / 3600
-    print(f"[{name}] stopped after {hours:.2f} h: {res['reason']}; "
-          f"SoC = {res['soc'][-1]:.2f}; energy balance error {res['energy_err']:.1e}")
+    fluid = res["energy_err_fluid"]
+    fluid_text = f", fluid-side {fluid:.1e}" if fluid is not None else ""
+    print(f"[{name}] stopped after {hours:.2f} h: {res['reason']}; SoC = {res['soc'][-1]:.2f}; "
+          f"energy balance error {res['energy_err']:.1e}{fluid_text}")
 
 
 def validate(material, T_hot=70.0, T_cold=30.0):
@@ -34,10 +36,10 @@ def validate(material, T_hot=70.0, T_cold=30.0):
     ste_charge = material.c_l * (T_hot - material.T_m) / material.L
     ste_discharge = material.c_s * (material.T_m - T_cold) / material.L
 
-    res = charge_2d(domain, T_hot, material=material)
+    res = charge(domain, T_hot, material=material)
     print(f"[validation charge]    2D: {res['t_done'] / 3600:.2f} h, "
           f"Neumann: {neumann_time(pcm_length, ste_charge, alpha_l) / 3600:.2f} h")
-    res = discharge_2d(domain, T_cold, material=material)
+    res = discharge(domain, T_cold, material=material)
     print(f"[validation discharge] 2D: {res['t_done'] / 3600:.2f} h, "
           f"Neumann: {neumann_time(pcm_length, ste_discharge, alpha_s) / 3600:.2f} h")
 
@@ -62,32 +64,41 @@ def preview_layouts():
 
 def main():
     material = get_material("Paraffin")
-    T_hot, T_cold = 70.0, 30.0
 
-    validate(material, T_hot, T_cold)
+    validate(material)
     preview_layouts()
 
-    # ---- case: cylindrical tank (circular cross-section), ring of 6 tubes + one in the middle ----
+    # ---- cylindrical tank: ring of 6 straight tubes + one in the middle, 1 m long ----
     tank = Circle(radius=0.04)
     tubes = ring(6, ring_radius=0.026, radius=0.004, center=tank.center) \
         + single_tube(tank.center, radius=0.004)
-    domain = build_domain(tank, tubes, CELL_SIZE)
+    domain = build_domain(tank, tubes, CELL_SIZE, length=1.0, nz=10)
     print(f"[case] {domain.describe()}")
 
-    # a rate cutoff of 25 %/h means: stop once the storage absorbs/releases less than that
-    charge = charge_2d(domain, T_hot, material=material, min_rate_pct_per_h=25.0,
-                       window=600.0, snap_dt=300.0)
-    describe("charge", charge)
-    plot_snapshots(charge, fname=OUTPUT_DIR / "charge_snapshots.png")
+    # HTF: all tubes in parallel, same inlet temperature, equal flow. The demo tank is small:
+    # 2 g/s per tube is what ~0.22 kg/s (heat pump datasheet flow) gives in a tank with ~100 tubes.
+    n_tubes = domain.n_elements
+    m_dot = n_tubes * 0.002                                         # kg/s through this tank
+    htf_charge = HTF(T_in=60.0, m_dot=m_dot)                        # heat pump supply temperature
+    htf_discharge = HTF(T_in=30.0, m_dot=m_dot)                     # return water of the heating loop
+    cutoff = dict(min_rate_pct_per_h=15.0, window=900.0)            # stop when SoC rate < 15 %/h
 
-    discharge = discharge_2d(domain, T_cold, material=material, min_rate_pct_per_h=25.0,
-                             window=600.0, snap_dt=300.0)
-    describe("discharge", discharge)
-    plot_snapshots(discharge, fname=OUTPUT_DIR / "discharge_snapshots.png")
+    ideal = charge(domain, HTF(T_in=60.0), material=material, **cutoff)
+    describe("charge, ideal tubes (no cooling)", ideal)
+    cooled = charge(domain, htf_charge, material=material, snap_dt=300.0, **cutoff)
+    describe("charge, HTF cooling", cooled)
+    emptied = discharge(domain, htf_discharge, material=material, snap_dt=300.0, **cutoff)
+    describe("discharge, HTF heating", emptied)
+
+    plot_snapshots(cooled, z_index=0, fname=OUTPUT_DIR / "charge_snapshots_inlet.png")
+    plot_snapshots(cooled, z_index=-1, fname=OUTPUT_DIR / "charge_snapshots_outlet.png")
+    plot_htf(cooled, fname=OUTPUT_DIR / "charge_htf.png")
+    plot_htf(emptied, fname=OUTPUT_DIR / "discharge_htf.png")
 
     fig, ax = plt.subplots(figsize=(6, 3.5))
-    ax.plot(charge["t"] / 3600, charge["soc"] * 100, label="charge")
-    ax.plot(discharge["t"] / 3600, discharge["soc"] * 100, label="discharge")
+    ax.plot(ideal["t"] / 3600, ideal["soc"] * 100, "--", label="charge, ideal tubes")
+    ax.plot(cooled["t"] / 3600, cooled["soc"] * 100, label="charge, HTF cooling")
+    ax.plot(emptied["t"] / 3600, emptied["soc"] * 100, label="discharge, HTF heating")
     ax.set_xlabel("t [h]")
     ax.set_ylabel("SoC [%]")
     ax.legend()
