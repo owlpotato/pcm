@@ -1,0 +1,19 @@
+,value
+PV self-consumption rate [-],0.287
+Heat pump grid import [kWh],1729.568
+Peak thermal power delivered [kW],3.505
+Space heating demand [kWh],4546.962
+Hot water demand [kWh],2000.0
+Heat from heat pump [kWh],6546.962
+Heat from backup [kWh],0.0
+Unmet heat [kWh],0.0
+Heat pump electricity [kWh],1962.169
+Seasonal COP (heat pump) [-],3.337
+Peak heat pump electric power [kW],1.29
+Household electricity [kWh],3511.043
+PV generation [kWh],6871.819
+PV used on site [kWh],1975.502
+PV to heating [kWh],232.602
+PV feed-in [kWh],4896.317
+Total grid import [kWh],3497.711
+Autarky (whole house) [-],0.361
