@@ -8,10 +8,8 @@ PV_FOR_HEAT = "pv_ac_kwh"
 # ---- load + merge on local time ----
 pv = pd.read_csv("karlsruhe_pv_hourly.csv", parse_dates=["timestamp_utc"])
 pv["timestamp_local"] = pv["timestamp_utc"].dt.tz_convert("Europe/Berlin").dt.tz_localize(None)
-elec = pd.read_csv("elec_demand_hourly.csv", parse_dates=["timestamp_local"])
-heat = pd.read_csv("heat_demand_hourly.csv", parse_dates=["timestamp_local"])
-
-df = pv.merge(elec, on="timestamp_local", how="left").merge(heat, on="timestamp_local", how="left")
+demand = pd.read_csv("demand_hourly.csv", parse_dates=["timestamp_local"])
+df = pv.merge(demand[["timestamp_local", "elec_kwh", "heat_kwh"]], on ="timestamp_local", how="left") 
 print(len(df), "rows, NaNs in demand:", df[["elec_kwh", "heat_kwh"]].isna().sum().sum())
 
 # ---- scatter: PV vs demand ----
