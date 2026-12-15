@@ -1,6 +1,19 @@
 # pcm
 Project regarding PCM
 
+## Setup
+
+The project uses its own virtual environment (`.venv`, not Anaconda). Create it once, from the
+project folder, with a python.org / Homebrew Python 3.12:
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+Then run scripts with `.venv/bin/python sim.py` (or `source .venv/bin/activate` first and use
+`python`). In VS Code pick the interpreter `.venv/bin/python` (Python: Select Interpreter).
+
 ## PCM simulations
 
 The 1D and 2D solvers share material properties from `pcm_model.pcm_characteristics`.
