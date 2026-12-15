@@ -262,6 +262,15 @@ class Domain:
                 f"PCM area error {100 * self.area_error:+.2f} %")
 
 
+def _on_cell_edges(plate, dx, dy, rtol=1e-6):
+    """True if all four sides of the plate lie on grid lines."""
+    def on_grid(value, step):
+        n = value / step
+        return abs(n - round(n)) < rtol * max(1.0, abs(n))
+    return all(on_grid(v, dx) for v in (plate.x0, plate.x1)) and \
+        all(on_grid(v, dy) for v in (plate.y0, plate.y1))
+
+
 def build_domain(tank, elements=(), cell_size=1e-3, length=None, nz=1):
     """
     Rasterise tank + HTF elements onto a uniform grid with cells of about `cell_size` metres.
@@ -304,6 +313,11 @@ def build_domain(tank, elements=(), cell_size=1e-3, length=None, nz=1):
         if isinstance(el, Tube) and n_cells < 12:
             warnings.warn(f"Tube {k} is only {n_cells} cells: its circular shape is poorly resolved, "
                           f"use a smaller cell_size or a larger radius", stacklevel=2)
+        if isinstance(el, Plate) and not _on_cell_edges(el, dx, dy):
+            warnings.warn(f"Plate {k} ({el}) does not fall on cell edges (dx = {dx * 1e3:.3g} mm, "
+                          f"dy = {dy * 1e3:.3g} mm): plate and PCM layer thicknesses are rounded to whole "
+                          f"cells, so layers come out uneven. Use thicknesses that are whole multiples "
+                          f"of the cell size", stacklevel=2)
     labels, n_parts = ndimage.label(pcm)
     if n_parts > 1:
         touching = np.unique(labels[ndimage.binary_dilation(element_id >= 0) & pcm])

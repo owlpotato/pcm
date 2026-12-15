@@ -9,7 +9,7 @@ Each hour, in this order:
   3. PV still left over runs the heat pump at the (higher) charging temperature to charge the
      PCM, within the heat pump's remaining capacity in that hour. No charging in an hour the
      store discharged.
-  4. Any PV left after that is exported. At negative prices it is curtailed (sell_buy_v0 rule).
+  4. Any PV left after that is exported. At negative prices it is curtailed instead.
 
 The baseline is the same house without the store (store=None).
 """
